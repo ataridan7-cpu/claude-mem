@@ -31,7 +31,17 @@ Claude-mem is a Claude Code plugin providing persistent memory across sessions. 
 
 ```bash
 npm run build-and-sync        # Build, sync to marketplace, restart worker
+npm run build                 # Build only (no sync/restart)
+npm run typecheck             # TypeScript type-check (root + viewer)
+bun test                      # Run all tests
+bun test tests/sqlite/        # Run SQLite tests only
+bun test tests/worker/search/ # Run search tests only
+bun test tests/context/       # Run context-building tests only
 ```
+
+The build pipeline (`scripts/build-hooks.js`) uses **esbuild** to bundle TypeScript source from `src/` into CommonJS bundles in `plugin/scripts/*.cjs`. The viewer UI (`src/ui/viewer/`) is built separately with `scripts/build-viewer.js` (esbuild + React) and output to `plugin/ui/viewer.html`. The TypeScript `dist/` output from `tsc` is used for the npm package exports (`npx claude-mem` CLI), not for the runtime hooks.
+
+`npm run sync-marketplace` copies the built `plugin/` directory to `~/.claude/plugins/marketplaces/thedotmack/` — the installed location Claude Code reads at runtime.
 
 ## Configuration
 
@@ -86,6 +96,24 @@ Claude-mem hooks use specific exit codes per Claude Code's hook contract:
 **Public Docs**: https://docs.claude-mem.ai (Mintlify)
 **Source**: `docs/public/` - MDX files, edit `docs.json` for navigation
 **Deploy**: Auto-deploys from GitHub on push to main
+
+## System Layers
+
+```
+Claude Code (host) → Hook System (6 hooks) + MCP Client
+        ↓
+CLI Layer (Bun): bun-runner.js → worker-service.cjs → hook subcommands
+        ↓
+Worker Daemon (Express, port 37700+(uid%100)): SessionManager, SearchManager, SDKAgent
+        ↓
+Storage: SQLite (~/.claude-mem/claude-mem.db) + ChromaDB (~/.claude-mem/chroma/)
+```
+
+**Two session ID types coexist** — `contentSessionId` (from Claude Code, stable for the session) and `memorySessionId` (from the SDK Agent, resets on worker restart). The mapping lives in `src/services/sqlite/SessionStore.ts` and is critical for FK constraints.
+
+**Search strategy** (`src/services/worker/search/`): `HybridSearchStrategy` combines SQLite FTS5 full-text search with ChromaDB vector embeddings. Falls back to SQLite-only when Chroma is unavailable.
+
+**Beta/Server mode** (`src/server/`): A separate PostgreSQL-backed server path exists for multi-tenant Pro deployments. It uses BullMQ + Redis for job queuing instead of the local `PendingMessageStore`. This is separate from the default SQLite worker; `src/services/hooks/runtime-selector.ts` decides which runtime to use.
 
 ## Pro Features Architecture
 
